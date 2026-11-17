@@ -9,6 +9,7 @@ const { NativeEmbeddingReranker } = require("../../EmbeddingRerankers/native");
 const { VectorDatabase } = require("../base");
 const { isHybridEnabled, hybridCandidates } = require("./hybrid");
 const { onePerDocument } = require("./distinctDocuments");
+const { runSerial } = require("./searchQueue");
 const path = require("path");
 
 /**
@@ -467,25 +468,28 @@ class LanceDb extends VectorDatabase {
     }
 
     const queryVector = await LLMConnector.embedTextInput(input);
-    const result = rerank
-      ? await this.rerankedSimilarityResponse({
-          client,
-          namespace,
-          query: input,
-          queryVector,
-          similarityThreshold,
-          topN,
-          filterIdentifiers,
-          distinctDocuments,
-        })
-      : await this.similarityResponse({
-          client,
-          namespace,
-          queryVector,
-          similarityThreshold,
-          topN,
-          filterIdentifiers,
-        });
+    // Greenberry: one search at a time, concurrent table scans exhaust the VM's memory - see ./searchQueue.js
+    const result = await runSerial(() =>
+      rerank
+        ? this.rerankedSimilarityResponse({
+            client,
+            namespace,
+            query: input,
+            queryVector,
+            similarityThreshold,
+            topN,
+            filterIdentifiers,
+            distinctDocuments,
+          })
+        : this.similarityResponse({
+            client,
+            namespace,
+            queryVector,
+            similarityThreshold,
+            topN,
+            filterIdentifiers,
+          })
+    );
 
     const { contextTexts, sourceDocuments } = result;
     const sources = sourceDocuments.map((metadata, i) => {
